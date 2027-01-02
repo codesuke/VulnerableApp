@@ -1,8 +1,8 @@
 name: SonarQube Benchmark
 
 on:
-  schedule:
-    - cron: '30 3 * * *'
+  push:
+    branches: [review/1057-b5c6888b]
   workflow_dispatch:
 
 # The results commit pushes with GH_TRAFFIC_TOKEN, so the job token only needs to read
