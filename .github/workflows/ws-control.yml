@@ -1,0 +1,52 @@
+name: Facade WebSocket control
+on:
+  push:
+    branches: [check/ws-1096-a3]
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test forwarding on, off and restored
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p va1096 -f docker-compose.without_llm.yml -f docker-compose.integration.yml "$@"
+          }
+          trap 'compose down -v' EXIT
+          ./gradlew jibDockerBuild
+          compose up -d
+          facade=$(compose ps -q VulnerableApp-facade)
+          conf=/usr/local/openresty/nginx/conf/nginx.conf
+          docker cp "$facade:$conf" /tmp/original.conf
+          grep -i 'proxy_set_header Upgrade' /tmp/original.conf
+          sed -E '/proxy_set_header Upgrade /d' /tmp/original.conf >/tmp/off.conf
+          reload() {
+            docker cp "$1" "$facade:$conf"
+            docker exec "$facade" openresty -t
+            docker exec "$facade" openresty -s reload
+            sleep 3
+          }
+          test_ws() {
+            ./gradlew integrationTest --tests '*FacadeWebSocketIntegrationTest.message_getsTheReplyOfTheLevel' --rerun-tasks
+          }
+          test_ws
+          echo 'Baseline PASS'
+          reload /tmp/off.conf
+          curl -fsS -o /dev/null -w 'HTTP control %{http_code}\n' http://localhost/VulnerableApp/VulnerabilityDefinitions
+          if test_ws; then exit 1; fi
+          grep -h 'WebSocketHandshakeException\|Unexpected HTTP response status code' build/test-results/integrationTest/*.xml | head -4
+          echo 'Disabled forwarding FAIL as expected'
+          reload /tmp/original.conf
+          test_ws
+          echo 'Restored PASS'
